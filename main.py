@@ -51,9 +51,43 @@ def write_entry(path, line):
         raise IOError("read-back entry does not match the intended line")
 
 
+def verify_entry(path, expected):
+    """Read the written file back and validate its on-disk format.
+
+    Independent of the in-memory line: the bytes on disk must decode as
+    strict UTF-8, hold exactly one line (one optional trailing newline,
+    no blank extra lines), run 1-160 characters, and match the intended
+    line exactly. Raises ValueError on any format failure; a
+    PermissionError from opening the file propagates to the caller.
+    """
+    with open(path, "rb") as handle:
+        raw = handle.read()
+    # Strict decode: invalid UTF-8 raises UnicodeDecodeError (a ValueError).
+    text = raw.decode("utf-8")
+    body = text[:-1] if text.endswith("\n") else text
+    if "\n" in body or "\r" in body:
+        raise ValueError("entry file must contain exactly one line")
+    if not MIN_CHARS <= len(body) <= MAX_CHARS:
+        raise ValueError("entry file length is outside the allowed range")
+    if body != expected:
+        raise ValueError("entry file does not match the intended line")
+    return body
+
+
 def main():
     line = check_line(LINE)
     write_entry(OUTPUT_PATH, line)
+    try:
+        verify_entry(OUTPUT_PATH, line)
+    except PermissionError as exc:
+        # The entry is already written; being unable to re-open it for
+        # the self-check (e.g. a restricted output mount) must not turn
+        # a good write into a failure. Warn and still succeed.
+        print(f"warning: skipped entry self-check: {exc}", file=sys.stderr)
+        return 0
+    except ValueError as exc:
+        print(f"error: entry self-check failed: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 
